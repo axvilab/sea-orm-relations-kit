@@ -9,6 +9,8 @@ use sea_orm::{
 };
 
 use crate::key::{primary_column, require_key, values_for, Key};
+use crate::of_many::{self, Pick, Source};
+use crate::related::{as_double, Aggregate};
 use crate::target::MorphTarget;
 
 /// An entity that can own polymorphic children, with the name stored in their
@@ -347,6 +349,118 @@ where
         count_by_key(db, query, &keys).await
     }
 
+    /// `SUM`, `AVG`, `MIN` or `MAX` of `column` over each owner's children, as `f64`;
+    /// `None` for an owner without children.
+    ///
+    /// # Errors
+    ///
+    /// On a database error, or when an owner's key does not fit the `*_id` column.
+    pub async fn aggregate_for<O, Db>(
+        &self,
+        db: &Db,
+        owners: &[O],
+        column: C::Column,
+        aggregate: Aggregate,
+    ) -> Result<Vec<Option<f64>>, DbErr>
+    where
+        O: ModelTrait<Entity: Morphable> + Sync,
+        Db: ConnectionTrait,
+    {
+        let keys = owners
+            .iter()
+            .map(require_key)
+            .collect::<Result<Vec<_>, _>>()?;
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let total = as_double(db.get_database_backend(), aggregate.of(Expr::col(column)));
+        let rows: HashMap<Key, Option<f64>> = C::find()
+            .select_only()
+            .column_as(self.id_column, "owner_key")
+            .column_as(total, "total")
+            .filter(self.of_type::<O::Entity>())
+            .filter(self.id_column.is_in(values_for(&keys, self.id_column)?))
+            .group_by(self.id_column)
+            .into_model::<KeyTotal>()
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|row| (row.key, row.total))
+            .collect();
+        Ok(keys
+            .iter()
+            .map(|key| rows.get(key).copied().flatten())
+            .collect())
+    }
+
+    /// For each owner, the child with the largest ([`Pick::Max`]) or smallest
+    /// ([`Pick::Min`]) `column`, in one query: the latest comment of each post.
+    ///
+    /// # Errors
+    ///
+    /// On a database error, or when an owner's key does not fit the `*_id` column.
+    pub async fn pick_for<O, Db>(
+        &self,
+        db: &Db,
+        owners: &[O],
+        column: C::Column,
+        pick: Pick,
+    ) -> Result<Vec<Option<C::Model>>, DbErr>
+    where
+        O: ModelTrait<Entity: Morphable> + Sync,
+        Db: ConnectionTrait,
+    {
+        let keys = owners
+            .iter()
+            .map(require_key)
+            .collect::<Result<Vec<_>, _>>()?;
+        let values = values_for(&keys, self.id_column)?;
+        let source = Source::<C> {
+            owner_column: self.id_column,
+            scope: Some((self.type_column, O::Entity::MORPH_TYPE)),
+        };
+        let keys: Vec<Option<Key>> = keys.into_iter().map(Some).collect();
+        of_many::pick(db, &source, values, &keys, column, pick).await
+    }
+
+    /// The latest child of each owner by `column`: [`pick_for`](Self::pick_for) with
+    /// [`Pick::Max`].
+    ///
+    /// # Errors
+    ///
+    /// As [`pick_for`](Self::pick_for).
+    pub async fn latest_for<O, Db>(
+        &self,
+        db: &Db,
+        owners: &[O],
+        column: C::Column,
+    ) -> Result<Vec<Option<C::Model>>, DbErr>
+    where
+        O: ModelTrait<Entity: Morphable> + Sync,
+        Db: ConnectionTrait,
+    {
+        self.pick_for(db, owners, column, Pick::Max).await
+    }
+
+    /// The oldest child of each owner by `column`: [`pick_for`](Self::pick_for) with
+    /// [`Pick::Min`].
+    ///
+    /// # Errors
+    ///
+    /// As [`pick_for`](Self::pick_for).
+    pub async fn oldest_for<O, Db>(
+        &self,
+        db: &Db,
+        owners: &[O],
+        column: C::Column,
+    ) -> Result<Vec<Option<C::Model>>, DbErr>
+    where
+        O: ModelTrait<Entity: Morphable> + Sync,
+        Db: ConnectionTrait,
+    {
+        self.pick_for(db, owners, column, Pick::Min).await
+    }
+
     /// Deletes the children of `owner`, for its delete hook: polymorphic columns have
     /// no foreign key, so the database cannot cascade. Runs one `DELETE`, so the
     /// children's own hooks do not run. Returns how many rows went.
@@ -481,6 +595,21 @@ struct KeyCount {
 }
 
 impl FromQueryResult for KeyCount {
+    fn from_query_result(row: &QueryResult, _pre: &str) -> Result<Self, DbErr> {
+        Ok(Self {
+            key: Key::read(row, "owner_key")?,
+            total: row.try_get("", "total")?,
+        })
+    }
+}
+
+/// One `owner_key, total` row of a grouped aggregate.
+struct KeyTotal {
+    key: Key,
+    total: Option<f64>,
+}
+
+impl FromQueryResult for KeyTotal {
     fn from_query_result(row: &QueryResult, _pre: &str) -> Result<Self, DbErr> {
         Ok(Self {
             key: Key::read(row, "owner_key")?,
