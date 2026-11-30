@@ -124,6 +124,14 @@ impl Key {
                     .map(|v| v.map(|v| Self::Int(v.into())))
             })
             .or_else(|_| {
+                row.try_get::<Option<u32>>("", column)
+                    .map(|v| v.map(|v| Self::Int(v.into())))
+            })
+            .or_else(|_| {
+                row.try_get::<Option<u64>>("", column)
+                    .map(|v| v.and_then(|v| i64::try_from(v).ok()).map(Self::Int))
+            })
+            .or_else(|_| {
                 row.try_get::<Option<String>>("", column)
                     .map(|v| v.map(Self::from_text))
             });
@@ -200,11 +208,20 @@ pub fn primary_column<E: EntityTrait>() -> E::Column {
 
 /// The primary key of `model`, which must not be `NULL`.
 pub fn require_key<M: ModelTrait>(model: &M) -> Result<Key, DbErr> {
-    Key::of(model).ok_or_else(|| {
-        DbErr::Type(format!(
-            "a `{}` row has no usable primary key",
-            M::Entity::default().table_name()
-        ))
+    let value = model.get(primary_column::<M::Entity>());
+    key_or_error(&value, M::Entity::default().table_name())
+}
+
+/// The key `value` holds, or an error saying why there is none.
+pub fn key_or_error(value: &Value, table: &str) -> Result<Key, DbErr> {
+    Key::from_value(value).ok_or_else(|| {
+        if value.is_some() {
+            DbErr::Type(format!(
+                "a `{table}` key of type {value:?} is not supported; UUID keys need the `with-uuid` feature of sea-orm-relations-kit"
+            ))
+        } else {
+            DbErr::Type(format!("a `{table}` row has a NULL key"))
+        }
     })
 }
 

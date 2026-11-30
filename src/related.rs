@@ -12,11 +12,11 @@ use sea_orm::{
     sea_query::{
         DynIden, Expr, ExprTrait, Func, IntoIden, JoinType, Query, SelectStatement, TableRef,
     },
-    ConnectionTrait, DbBackend, DbErr, EntityTrait, Identity, ModelTrait, QueryResult, Related,
-    Select, Value,
+    ConnectionTrait, DbBackend, DbErr, EntityTrait, Identity, ModelTrait, QueryResult, QuerySelect,
+    QueryTrait, Related, Select, Value,
 };
 
-use crate::key::{primary_column, Key};
+use crate::key::{key_or_error, primary_column, Key};
 use crate::morph::keys_of;
 use crate::of_many::{self, Pick, Source};
 
@@ -247,8 +247,9 @@ struct Path {
     table: TableRef,
     /// The column of `table` holding the owner's key.
     column: DynIden,
-    /// Through a junction: the junction's column pointing at the related table.
-    junction: Option<DynIden>,
+    /// Through a junction: the junction's column pointing at the related table, and
+    /// the related table's column it points at.
+    junction: Option<(DynIden, DynIden)>,
 }
 
 impl Path {
@@ -266,7 +267,7 @@ impl Path {
             owner_column: single(&via.from_col)?,
             table: via.to_tbl,
             column: single(&via.to_col)?,
-            junction: Some(single(&E::to().from_col)?),
+            junction: Some((single(&E::to().from_col)?, single(&E::to().to_col)?)),
         })
     }
 }
@@ -280,7 +281,9 @@ fn single(identity: &Identity) -> Result<DynIden, DbErr> {
     }
 }
 
-/// The values of the owners' linking column, for `IN (...)`, and their keys.
+/// The values of the owners' linking column, for `IN (...)`, and their keys. A `NULL`
+/// link (an optional `belongs_to`) has no related rows; a value that cannot be a key
+/// is an error rather than a silent zero.
 fn owner_values<O: ModelTrait>(
     owners: &[O],
     path: &Path,
@@ -288,12 +291,17 @@ fn owner_values<O: ModelTrait>(
     let name = path.owner_column.to_string();
     let column = <O::Entity as EntityTrait>::Column::from_str(&name)
         .map_err(|_| DbErr::Custom(format!("`{name}` is not a column of the owner entity")))?;
-    let values: Vec<Value> = owners.iter().map(|owner| owner.get(column)).collect();
-    let keys = values.iter().map(Key::from_value).collect();
-    let values = values
-        .into_iter()
-        .filter(|value| Key::from_value(value).is_some())
-        .collect();
+    let mut values = Vec::with_capacity(owners.len());
+    let mut keys = Vec::with_capacity(owners.len());
+    for owner in owners {
+        let value = owner.get(column);
+        if value.is_some() {
+            keys.push(Some(key_or_error(&value, &name)?));
+            values.push(value);
+        } else {
+            keys.push(None);
+        }
+    }
     Ok((values, keys))
 }
 
@@ -327,21 +335,26 @@ where
         .from_as(path.table.clone(), ROWS.into_iden())
         .and_where(Expr::col(owner.clone()).is_in(values))
         .group_by_col(owner);
-    if let Some(junction) = &path.junction {
+    if let Some((junction, target)) = &path.junction {
         query.join(
             JoinType::InnerJoin,
             R::default(),
-            Expr::col((ROWS, junction.clone())).equals((R::default(), primary_column::<R>())),
+            Expr::col((ROWS, junction.clone())).equals((R::default(), target.clone())),
         );
     }
     if let Some(related) = related {
-        // Through a junction its column names the related row; otherwise the
-        // counted rows are the related rows themselves.
-        let linked = path.junction.as_ref().map_or_else(
-            || Expr::col((ROWS, primary_column::<R>())),
-            |junction| Expr::col((ROWS, junction.clone())),
-        );
-        query.and_where(linked.in_subquery(keys_of(related)));
+        // Through a junction, its column points at a column of the related rows;
+        // otherwise the counted rows are the related rows themselves.
+        let condition = match &path.junction {
+            Some((junction, target)) => Expr::col((ROWS, junction.clone())).in_subquery(
+                related
+                    .select_only()
+                    .expr(Expr::col(target.clone()))
+                    .into_query(),
+            ),
+            None => Expr::col((ROWS, primary_column::<R>())).in_subquery(keys_of(related)),
+        };
+        query.and_where(condition);
     }
 
     let mut rows = HashMap::new();

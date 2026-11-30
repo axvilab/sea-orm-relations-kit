@@ -996,7 +996,7 @@ where
     }
     Ok(keys
         .iter()
-        .map(|key| by_owner.remove(key).unwrap_or_default())
+        .map(|key| by_owner.get(key).cloned().unwrap_or_default())
         .collect())
 }
 

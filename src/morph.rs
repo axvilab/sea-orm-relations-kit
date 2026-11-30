@@ -339,6 +339,9 @@ where
         if keys.is_empty() {
             return Ok(Vec::new());
         }
+        // The caller's ORDER BY would make the grouped query invalid on Postgres.
+        let mut children = children;
+        QueryTrait::query(&mut children).clear_order_by();
         let query = children
             .select_only()
             .column_as(self.id_column, "owner_key")

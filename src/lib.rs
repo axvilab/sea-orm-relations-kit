@@ -17,6 +17,9 @@
 //!   related rows, children whose owner matches a query, owners with all given keys.
 //! - **Migrations**: [`schema`] builds the polymorphic columns and their index.
 //!
+//! Batch methods put the owners' keys in one `IN (...)` list; pass a page of rows,
+//! not a whole table (Postgres allows 65 535 bind parameters per query).
+//!
 //! Polymorphic columns cannot have a foreign key, so the database cannot clean up
 //! after a deleted owner. Call `delete_for` / `detach_all` in the owner's delete hook,
 //! or `delete_orphans` from a scheduled task.

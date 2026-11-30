@@ -1161,3 +1161,43 @@ async fn a_key_that_does_not_fit_the_column_is_an_error_not_a_panic() {
     assert!(too_big.to_string().contains("does not fit"), "{too_big}");
     assert!(TAGS.keys_for(&db, &post).await.unwrap().is_empty());
 }
+
+// ---- Regressions found in review ------------------------------------------------------
+
+#[tokio::test]
+async fn the_same_owner_twice_gets_its_rows_twice() {
+    let db = db().await;
+    let post = new_post(&db, "Post", true).await;
+    let tags = new_tags(&db, &["rust"]).await;
+    TAGS.attach(&db, &post, [tags[0].id]).await.unwrap();
+
+    let loaded = TAGS
+        .load_for(&db, &[post.clone(), post.clone()])
+        .await
+        .unwrap();
+    let owners = TAGS
+        .load_owners_of::<post::Entity, _>(&db, &[tags[0].clone(), tags[0].clone()])
+        .await
+        .unwrap();
+
+    assert_eq!(loaded.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(owners.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+}
+
+#[tokio::test]
+async fn count_for_with_ignores_the_order_of_the_given_query() {
+    let db = db().await;
+    let post = new_post(&db, "Post", true).await;
+    comment_on(&db, &post, "a", true).await;
+
+    let counts = COMMENTABLE
+        .count_for_with(
+            &db,
+            std::slice::from_ref(&post),
+            comment::Entity::find().order_by_asc(comment::Column::Id),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(counts, [1]);
+}

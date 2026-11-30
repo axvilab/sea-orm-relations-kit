@@ -37,7 +37,9 @@ pub struct Source<R: EntityTrait> {
 }
 
 /// For each owner key in `values`, the row of `R` with the largest (or smallest)
-/// `column`; ties go to the row with the largest (or smallest) primary key.
+/// `column`; ties go to the row with the largest (or smallest) primary key. Rows
+/// where `column` is `NULL` are never picked, so an owner whose rows all have `NULL`
+/// there gets `None`.
 ///
 /// One query:
 ///

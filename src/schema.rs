@@ -11,7 +11,11 @@ pub enum KeyType {
     BigInteger,
     /// `UUID`, for UUID keys.
     Uuid,
-    /// `VARCHAR(255)`, for string keys or owners with mixed key types.
+    /// `VARCHAR(255)`, for string keys such as slugs.
+    ///
+    /// The `*_id` column should have the same type as the owners' keys: the
+    /// subquery filters (`owned_by`, `owners_with`, `delete_orphans`) compare the two
+    /// columns directly, and Postgres refuses `varchar = integer`.
     String,
 }
 
