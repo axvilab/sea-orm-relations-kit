@@ -1,6 +1,6 @@
 [package]
 name = "sea-orm-relations-kit"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Relations SeaORM lacks: polymorphic relations, many-to-many attach/sync/toggle, relation counts and latest-of-many"
 license = "MIT OR Apache-2.0"
