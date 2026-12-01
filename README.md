@@ -13,8 +13,7 @@
 
 Comments on posts *and* videos, one `tags` table for every entity, `attach` / `sync` /
 `toggle` on a pivot, "how many comments has each post", "the latest comment of each post":
-all without N+1 queries. Think Eloquent's polymorphic relations and pivot methods, for
-SeaORM.
+all without N+1 queries.
 
 ## Features
 
@@ -189,29 +188,6 @@ columns directly.
 - Writes that take several statements (`sync`, `toggle`) are not atomic on their own; pass a
   transaction as `db` when that matters.
 - Pivot rows are written in bulk, so the pivot entity's own hooks do not run.
-
-## Coming from Laravel
-
-| Eloquent | sea-orm-relations-kit |
-|---|---|
-| `Relation::enforceMorphMap([...])` | `impl Morphable { const MORPH_TYPE }` |
-| `morphMany` / `morphOne` | `Morph::find_for(&owner)` (+ `.one(db)`) |
-| `morphTo` | `Morph::owner` with a `morph_target!` enum |
-| `associate` / `dissociate` | `Morph::associate` / `dissociate` |
-| `morphToMany` / `belongsToMany` | `MorphToMany` / `BelongsToMany` |
-| `morphedByMany` | `MorphToMany::owners_of::<O>(&tag)` |
-| `attach`, `detach`, `sync`, `toggle` | same names |
-| `syncWithoutDetaching`, `syncWithPivotValues` | `sync_without_detaching`, `sync_with` |
-| `updateExistingPivot` | `update_pivot` |
-| `with('comments')` | `load_for(db, &posts)` |
-| `with('commentable')` | `load_owners(db, &comments)` |
-| `withCount`, `withExists` | `count_for`, `count_related`, `exists_related` |
-| `withSum` / `withAvg` / `withMin` / `withMax` | `aggregate_for`, `aggregate_related` |
-| `latestOfMany` / `oldestOfMany` / `ofMany` | `latest_for` / `oldest_for` / `pick_for`, `latest_of_many`, ... |
-| `whereHas` / `whereDoesntHave` | `owners_with` / `owners_without` |
-| `whereHasMorph` / `whereDoesntHaveMorph` | `owned_by` / `not_owned_by` |
-| `whereMorphedTo` | `Morph::of(&owner)` |
-| `$table->morphs('commentable')` | `schema::morph_columns` + `morph_index` |
 
 ## Contributing
 

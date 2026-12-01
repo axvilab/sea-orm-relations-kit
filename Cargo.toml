@@ -2,7 +2,7 @@
 name = "sea-orm-relations-kit"
 version = "0.1.0"
 edition = "2021"
-description = "Laravel-style relations for SeaORM: polymorphic relations, many-to-many attach/sync/toggle, relation counts and latest-of-many"
+description = "Relations SeaORM lacks: polymorphic relations, many-to-many attach/sync/toggle, relation counts and latest-of-many"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/axvilab/sea-orm-relations-kit"
